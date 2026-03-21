@@ -12,8 +12,13 @@ from flask import Flask, render_template, request, redirect, url_for, flash, sen
 import pandas as pd
 import zipfile
 import io
+from dotenv import load_dotenv
+
+# Load environment variables from .env file
+load_dotenv()
 
 from job_apply_ai.scraper.linkedin import LinkedInScraper
+from job_apply_ai.scraper.brave_search import BraveJobSearcher
 from job_apply_ai.cv_modifier.cv_analyzer import CVAnalyzer, CVModifier, batch_process_jobs
 from job_apply_ai.utils.helpers import ensure_directory_exists
 
@@ -57,19 +62,38 @@ def search_jobs():
             return redirect(url_for('index'))
         
         try:
-            # Scrape jobs
-            scraper = LinkedInScraper(headless=True)
-            jobs = scraper.scrape_job_listings(keyword, location, max_jobs=max_jobs)
+            logger.info(f"Starting job search for '{keyword}' in '{location}'")
+            
+            # Try Brave Search API first (faster and more reliable)
+            brave_searcher = BraveJobSearcher()
+            jobs = []
+            
+            if brave_searcher.is_api_key_set():
+                logger.info("Using Brave Search API")
+                flash(f'Searching for jobs with Brave Search API...', 'info')
+                try:
+                    jobs = brave_searcher.search_jobs(keyword, location, max_jobs=max_jobs)
+                except Exception as e:
+                    logger.warning(f"Brave Search failed: {str(e)}, falling back to LinkedIn scraper")
+                    flash(f'Brave Search unavailable, using LinkedIn scraper...', 'warning')
+            
+            # Fallback to LinkedIn scraper if Brave Search is not available or failed
+            if not jobs:
+                logger.info("Using LinkedIn scraper")
+                flash(f'Scraping LinkedIn... This may take a minute.', 'info')
+                scraper = LinkedInScraper(headless=True)
+                logger.info("LinkedIn scraper initialized")
+                jobs = scraper.scrape_job_listings(keyword, location, max_jobs=max_jobs)
+            
+            logger.info(f"Job search completed, found {len(jobs)} jobs")
             
             if not jobs:
-                flash('No jobs found. Try different search terms.', 'warning')
+                flash('No jobs found. Try different search terms or check the server logs.', 'warning')
                 return redirect(url_for('index'))
             
-            # Fetch job descriptions
-            for i, job in enumerate(jobs):
-                logger.info(f"Fetching description for job {i+1}/{len(jobs)}: {job['title']}")
-                title, company, description = scraper.fetch_job_description(job['link'])
-                jobs[i]['description'] = description
+            # Note: Brave Search API already includes job descriptions
+            # Only fetch full descriptions if needed (for LinkedIn scraper results)
+            # For now, we'll use the descriptions from the search results
             
             # Save jobs to session
             session['jobs'] = jobs

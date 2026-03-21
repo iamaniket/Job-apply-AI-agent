@@ -92,36 +92,125 @@ class LinkedInScraper:
             list: List of dictionaries containing job details.
         """
         logger.info(f"Scraping LinkedIn jobs for '{keyword}' in '{location}'")
-        
-        driver = self._configure_driver()
-        search_url = f"https://www.linkedin.com/jobs/search?keywords={keyword.replace(' ', '%20')}&location={location.replace(' ', '%20')}"
+        driver = None
         
         try:
+            logger.info("Configuring browser...")
+            driver = self._configure_driver()
+            
+            search_url = f"https://www.linkedin.com/jobs/search?keywords={keyword.replace(' ', '%20')}&location={location.replace(' ', '%20')}"
+            logger.info(f"Navigating to: {search_url}")
+            
+            driver.set_page_load_timeout(30)
             driver.get(search_url)
+            logger.info("Page loaded successfully")
+            
+            # Give page time to load
+            time.sleep(3)
             
             # Scroll to load more jobs
-            for _ in range(3):
+            logger.info("Scrolling to load jobs...")
+            for i in range(3):
                 driver.execute_script("window.scrollBy(0, 800);")
                 time.sleep(2)
             
             # Wait for job listings to appear
-            wait = WebDriverWait(driver, 15)
+            logger.info("Waiting for job listings...")
+            wait = WebDriverWait(driver, 20)
             try:
                 wait.until(EC.presence_of_element_located((By.CLASS_NAME, "base-card")))
+                logger.info("Job listings found!")
             except TimeoutException:
-                logger.warning("No job listings found")
-                driver.quit()
-                return []
+                logger.warning("Timeout waiting for job listings - trying alternative selectors...")
+                # Try alternative selectors
+                try:
+                    wait.until(EC.presence_of_element_located((By.CSS_SELECTOR, "[data-job-id]")))
+                    logger.info("Found jobs with alternative selector")
+                except TimeoutException:
+                    logger.error("No job listings found with any selector")
+                    if driver:
+                        driver.quit()
+                    return []
             
             jobs = []
             today = datetime.today()
-            job_elements = driver.find_elements(By.CLASS_NAME, "base-card")
             
-            for job in job_elements[:max_jobs]:
+            # Wait a bit more for dynamic content
+            time.sleep(2)
+            
+            # Try to find job cards with different selectors
+            job_elements = driver.find_elements(By.CSS_SELECTOR, "div.base-card, li.jobs-search__results-list > li")
+            
+            if not job_elements:
+                logger.warning("No job elements found with standard selectors, trying alternatives...")
+                job_elements = driver.find_elements(By.CSS_SELECTOR, "[data-job-id]")
+            
+            logger.info(f"Found {len(job_elements)} job elements")
+            
+            for idx, job in enumerate(job_elements[:max_jobs], 1):
                 try:
-                    title = job.find_element(By.CSS_SELECTOR, "h3").text.strip()
-                    company = job.find_element(By.CSS_SELECTOR, "h4").text.strip()
-                    link = job.find_element(By.TAG_NAME, "a").get_attribute("href")
+                    # Scroll element into view to trigger lazy loading
+                    driver.execute_script("arguments[0].scrollIntoView(true);", job)
+                    time.sleep(0.5)
+                    
+                    # Extract using JavaScript as fallback if regular selectors fail
+                    title = ""
+                    company = ""
+                    link = ""
+                    
+                    # Try to get the job link first (most reliable)
+                    try:
+                        link_element = job.find_element(By.CSS_SELECTOR, "a.base-card__full-link, a[href*='/jobs/view/']")
+                        link = link_element.get_attribute("href")
+                        
+                        # Get title using JavaScript
+                        title_selectors = [
+                            "h3.base-search-card__title",
+                            ".base-search-card__title", 
+                            "h3",
+                            "span.sr-only"
+                        ]
+                        
+                        for selector in title_selectors:
+                            try:
+                                title_elem = job.find_element(By.CSS_SELECTOR, selector)
+                                title = title_elem.text.strip() or driver.execute_script("return arguments[0].innerText || arguments[0].textContent;", title_elem).strip()
+                                if title and title != "":
+                                    break
+                            except:
+                                continue
+                        
+                        # Get company using JavaScript
+                        company_selectors = [
+                            "h4.base-search-card__subtitle",
+                            ".base-search-card__subtitle",
+                            "h4",
+                            "a.hidden-nested-link"
+                        ]
+                        
+                        for selector in company_selectors:
+                            try:
+                                company_elem = job.find_element(By.CSS_SELECTOR, selector)
+                                company = company_elem.text.strip() or driver.execute_script("return arguments[0].innerText || arguments[0].textContent;", company_elem).strip()
+                                if company and company != "":
+                                    break
+                            except:
+                                continue
+                        
+                        # If we still don't have title/company, extract from link text or use job ID
+                        if not title or title == "":
+                            title = f"Job posting (ID: {link.split('/')[-1][:20]})"
+                        if not company or company == "":
+                            company = "Company not specified"
+                            
+                    except Exception as e:
+                        logger.warning(f"Could not extract job {idx}: {str(e)}")
+                        continue
+                    
+                    if not link:
+                        continue
+                    
+                    logger.info(f"Job {idx}: {title[:50]} at {company[:30]}")
                     
                     # Check job posting date
                     try:
@@ -131,12 +220,11 @@ class LinkedInScraper:
                             posted_date = datetime.strptime(posted_time[:10], "%Y-%m-%d")
                             days_ago = (today - posted_date).days
                             if days_ago > max_days_old:
-                                logger.info(f"Skipping job: {title} (Posted {days_ago} days ago)")
+                                logger.info(f"Skipping old job: {title[:30]} (Posted {days_ago} days ago)")
                                 continue
                         else:
                             days_ago = "Unknown"
-                    except NoSuchElementException:
-                        logger.warning(f"Could not find post time for: {title}, assuming it's recent")
+                    except:
                         days_ago = "Unknown"
                     
                     jobs.append({
@@ -156,10 +244,17 @@ class LinkedInScraper:
             
         except Exception as e:
             logger.error(f"Error during job scraping: {str(e)}")
+            import traceback
+            logger.error(traceback.format_exc())
             return []
             
         finally:
-            driver.quit()
+            if driver:
+                logger.info("Closing browser...")
+                try:
+                    driver.quit()
+                except:
+                    pass
     
     def fetch_job_description(self, job_url):
         """
