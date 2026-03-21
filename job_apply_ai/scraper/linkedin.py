@@ -39,12 +39,30 @@ class LinkedInScraper:
         
     def _configure_driver(self):
         """
-        Configure and return a Chrome WebDriver.
+        Configure and return a Chrome/Brave WebDriver.
         
         Returns:
-            WebDriver: Configured Chrome WebDriver instance.
+            WebDriver: Configured Chrome/Brave WebDriver instance.
         """
         options = webdriver.ChromeOptions()
+        
+        # Try to detect Brave browser
+        import os
+        brave_paths = [
+            r"C:\Program Files\BraveSoftware\Brave-Browser\Application\brave.exe",
+            r"C:\Program Files (x86)\BraveSoftware\Brave-Browser\Application\brave.exe",
+        ]
+        
+        brave_path = None
+        for path in brave_paths:
+            if os.path.exists(path):
+                brave_path = path
+                logger.info(f"Found Brave browser at: {path}")
+                break
+        
+        if brave_path:
+            options.binary_location = brave_path
+        
         if self.headless:
             options.add_argument("--headless")
         options.add_argument("--no-sandbox")

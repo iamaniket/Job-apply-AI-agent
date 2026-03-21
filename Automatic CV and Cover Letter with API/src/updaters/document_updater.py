@@ -16,19 +16,19 @@ from datetime import datetime
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from parsers.document_parser import CVParser, CoverLetterParser
-from utils.openai_integration import OpenAIIntegration
+from utils.claude_integration import ClaudeIntegration
 
 
 class DocumentUpdater:
     """Class for updating CV and cover letter documents based on job descriptions."""
     
-    def __init__(self, cv_path: str, cover_letter_path: str, openai_integration: OpenAIIntegration):
+    def __init__(self, cv_path: str, cover_letter_path: str, claude_integration: ClaudeIntegration):
         """Initialize document updater.
         
         Args:
             cv_path: Path to the CV document
             cover_letter_path: Path to the cover letter document
-            openai_integration: Initialized OpenAIIntegration instance
+            claude_integration: Initialized ClaudeIntegration instance
         """
         if not os.path.exists(cv_path):
             raise FileNotFoundError(f"CV file not found: {cv_path}")
@@ -37,7 +37,7 @@ class DocumentUpdater:
             
         self.cv_parser = CVParser(cv_path)
         self.cover_letter_parser = CoverLetterParser(cover_letter_path)
-        self.openai_integration = openai_integration
+        self.claude_integration = claude_integration
         self.cv_path = cv_path
         self.cover_letter_path = cover_letter_path
         
@@ -53,8 +53,8 @@ class DocumentUpdater:
         # Get current CV content
         cv_content = self.cv_parser.get_all_text()
         
-        # Use OpenAI to analyze job description and suggest modifications
-        analysis_result = self.openai_integration.analyze_job_description(job_description, cv_content)
+        # Use Claude to analyze job description and suggest modifications
+        analysis_result = self.claude_integration.analyze_job_description(job_description, cv_content)
         
         return analysis_result
     
@@ -128,8 +128,8 @@ class DocumentUpdater:
             cover_letter_content = self.cover_letter_parser.get_all_text()
             cv_content = self.cv_parser.get_all_text()
             
-            # Use OpenAI to generate tailored cover letter body
-            tailored_body = self.openai_integration.tailor_cover_letter(
+            # Use Claude to generate tailored cover letter body
+            tailored_body = self.claude_integration.tailor_cover_letter(
                 job_description, cover_letter_content, cv_content
             )
             
